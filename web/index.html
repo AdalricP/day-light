@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>day-light</title>
+<meta name="description" content="A small light that shows how late it is, using only colour.">
+<meta name="theme-color" content="#060d2a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%23f0641e'/%3E%3Ccircle cx='20' cy='21' r='7' fill='%23ffd595'/%3E%3C/svg%3E">
+<style>
+  :root { --s: min(44vmin, 380px); }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body { background: #060d2a; color: #fff; font: 400 17px/1.5 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; overflow-x: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  main { position: relative; min-height: 100svh; display: flex; flex-direction: column; align-items: center;
+         padding: 0 24px max(36px, env(safe-area-inset-bottom)); text-align: center; pointer-events: none; }
+  #lamp { width: var(--s); height: var(--s); flex: none; margin: auto; }
+  h1 { font-size: 27px; font-weight: 600; letter-spacing: -.01em; line-height: 1.2; }
+  p { max-width: 25em; margin-top: 6px; color: #ffffffd9; text-wrap: balance; }
+  form { margin-top: 26px; display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: center; align-items: center; pointer-events: auto; }
+  button, select { font: inherit; color: #fff; border: 0; border-radius: 14px; min-height: 44px; padding: 0 18px; background: #ffffff21; cursor: pointer; }
+  button:hover, select:hover { background: #ffffff38; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  label { display: flex; align-items: center; gap: 10px; }
+  select { padding: 0 12px; }
+  option { color: #000; }
+  #note { min-height: 3em; margin-top: 12px; font-size: 15px; }
+  h1, p, form { transition: opacity .9s; }
+  .playing h1, .playing p, .playing form { opacity: 0; }
+  .playing form { pointer-events: none; }
+  /* ?film: the same page with only the light, drawn frame by frame for the launch video */
+  .film { --s: 46vh; }
+  .film p, .film form { display: none; }
+  .film main { padding: 0; }
+  .film h1 { position: absolute; bottom: 13%; font-size: 44px; opacity: 0; transition: none; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<main>
+  <div id="lamp" role="img" aria-label="A glass light, coloured for the time of day where you are"></div>
+  <h1>day-light</h1>
+  <p>A light that shows how late it is. Blue by day, orange in the evening, midnight blue when it’s time to stop.</p>
+  <form>
+    <button type="button" id="play">Play a day</button>
+    <label>Nudge me
+      <select id="nudge">
+        <option value="0">never</option>
+        <option value="30">in half an hour</option>
+        <option value="60">in an hour</option>
+        <option value="120">in two hours</option>
+        <option value="180">in three hours</option>
+      </select>
+    </label>
+  </form>
+  <p id="note" role="status"></p>
+</main>
+
+<script id="shader" type="x-shader">
+precision highp float;
+uniform vec2 size, mid, mouse;      // px, from the top left
+uniform float side, t, seed, soft, hole, px;
+uniform vec3 top, bottom, glow, core;
+uniform vec4 at;                    // x, y, reach, power
+
+vec2 hash(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453) * 2. - 1.;
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * f * (f * (f * 6. - 15.) + 10.);
+  return 1.4 * mix(mix(dot(hash(i), f), dot(hash(i + vec2(1, 0)), f - vec2(1, 0)), u.x),
+                   mix(dot(hash(i + vec2(0, 1)), f - vec2(0, 1)), dot(hash(i + 1.), f - 1.), u.x), u.y);
+}
+float musgrave(vec2 p) {
+  float sum = 0., s = .8, carry = 1.;
+  for (int k = 0; k < 3; k++) {
+    float r = 1. - abs(noise(p));
+    r *= r * carry;
+    carry = clamp(r * 1.6, 0., 1.);
+    sum += r * s;
+    s *= .35;
+    p = p * 2.07 + 17.3;
+  }
+  return sum;
+}
+float ramp(float x, float a, float b, float p, float q) { return mix(p, q, clamp((x - a) / (b - a), 0., 1.)); }
+
+vec3 air(vec2 uv) {
+  uv = clamp(uv, 0., 1.);
+  vec3 c = mix(top, bottom, uv.y);
+  float d = distance(uv, at.xy), g = d / at.z, k = d / .52;
+  float a = g < .3 ? ramp(g, 0., .3, .34, .24) : g < .65 ? ramp(g, .3, .65, .24, .09) : ramp(g, .65, 1., .09, 0.);
+  c = mix(c, glow, a * at.w);
+  a = k < .22 ? ramp(k, 0., .22, .16, .125) : k < .48 ? ramp(k, .22, .48, .125, .06)
+    : k < .75 ? ramp(k, .48, .75, .06, .018) : ramp(k, .75, 1., .018, 0.);
+  return mix(c, core, a * at.w);
+}
+float squircle(vec2 p) {            // below 0 inside; 1 is the whole width
+  vec2 q = abs(p) - .5 + .42;
+  vec2 m = max(q, 0.);
+  return pow(pow(m.x, 2.6) + pow(m.y, 2.6), 1. / 2.6) + min(max(q.x, q.y), 0.) - .42;
+}
+vec4 glimmer(vec2 uv) {
+  vec2 from = uv - 1., along = normalize(vec2(-1, -.8)), across = vec2(-along.y, along.x), bend = vec2(0);
+  float a = 0., w = 0.;
+  for (int i = 0; i < 3; i++) {
+    float k = float(i), t = (t * 1.35 - k * .325) / .7;
+    if (t <= 0. || t >= 1.) continue;
+    vec2 q = vec2(dot(from, along) * 2.6 - t * .9, dot(from, across) * .5) + seed + k * 9.7;
+    float h = musgrave(q);
+    vec2 slope = vec2(musgrave(q + vec2(.02, 0)) - h, musgrave(q + vec2(0, .02)) - h) / .02;
+    float d = dot(from, along) - mix(-.45, 1.85, t) + .16 * noise(q * .7 + 5.);
+    float band = 1. - smoothstep(.14, .34, abs(d));
+    bend += (along * slope.x + across * slope.y) * .06 * band;
+    a = max(a, band * .75);
+    float crest = smoothstep(.90, 1.16, h);
+    w = max(w, band * (.22 * smoothstep(.86, .90, h) + .74 * crest * crest));
+  }
+  vec3 c = vec3(air(uv + bend * .85).r, air(uv + bend).g, air(uv + bend * 1.15).b);
+  return vec4(c * a * (1. - w) + vec3(.97, .985, 1) * w, a + w - a * w);
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  vec2 o = (p - mid) / side, uv = o + .5;
+
+  // The room: the same hour, turned down, with a little of the lamp spilling into it.
+  vec3 c = mix(top, bottom, .25 + .35 * p.y / size.y) * .52;
+  float far = length(o - (at.xy - .5) * .6);
+  c += glow * at.w * .15 * exp(-far * far * .9);
+
+  float keep = 1.;
+  if (hole > 0.) {
+    float m = distance(p, mouse) / side / .7;
+    keep = m < .28 ? 0. : m < .45 ? ramp(m, .28, .45, 0., .16) : m < .64 ? ramp(m, .45, .64, .16, .5)
+         : m < .83 ? ramp(m, .64, .83, .5, .84) : ramp(m, .83, 1., .84, 1.);
+    keep = mix(1., keep, hole);
+  }
+  float d = squircle(o), line = px / side;
+  c *= 1. - .3 * keep * (1. - smoothstep(-.08, .15, squircle(o - vec2(0, .035))));
+
+  // Glass: the edge bends the light inwards and is a touch paler.
+  float edge = smoothstep(-.075, 0., d);
+  vec3 l = air(uv - o * edge * edge * .22);
+  l += (.03 + .05 * l) * edge;
+  if (soft > 0.) l = mix(l, vec3(.9, .94, 1), soft * .3);
+  else if (t > 0. && t < 1.) { vec4 g = glimmer(uv); l = l * (1. - g.a) + g.rgb; }
+  float r = clamp((uv.x + uv.y) / 2., 0., 1.);
+  float white = r < .38 ? ramp(r, 0., .38, .5, .06) : r < .62 ? ramp(r, .38, .62, .06, .04) : ramp(r, .62, 1., .04, 0.);
+  float rim = smoothstep(-2.2 * line, -1.2 * line, d);
+  l = mix(l, vec3(1), white * rim);
+  l = mix(l, core, .35 * at.w * ramp(r, .62, 1., 0., 1.) * rim);
+  c = mix(c, l, keep * (1. - smoothstep(-line, 0., d)));
+
+  c += (fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 90.;   // keeps dark gradients from banding
+  gl_FragColor = vec4(c, 1);
+}
+</script>
+
+<script>
+// Colours by hour, the same table as Light.day in main.swift.
+// hour, top, bottom, glow, core, x, y, reach, power
+const day = [
+  [0, 0x030718, 0x0B1745, 0x2B4699, 0x8FA8F0, 0.56, 0.80, 0.62, 0.60],
+  [3, 0x020512, 0x091339, 0x243C88, 0x7F98E0, 0.50, 0.84, 0.58, 0.55],
+  [5.5, 0x040A22, 0x0F1F55, 0x3050A6, 0x94ADF2, 0.40, 0.84, 0.62, 0.60],
+  [6.75, 0x1B2F5E, 0xC9764A, 0xFFA561, 0xFFE3B8, 0.32, 0.74, 0.66, 0.85],
+  [8, 0x3E86D6, 0xB9DBF2, 0xFFE9C4, 0xFFFBF0, 0.36, 0.50, 0.72, 0.90],
+  [12, 0x1F7BE8, 0x8CCBFA, 0xE2F4FF, 0xFFFFFF, 0.50, 0.32, 0.82, 1.00],
+  [15.5, 0x2C7FDD, 0xB5D6EE, 0xFFF0CF, 0xFFFDF3, 0.60, 0.42, 0.78, 0.95],
+  [17.5, 0x4B77B8, 0xFFAA5C, 0xFFC069, 0xFFF1CC, 0.66, 0.56, 0.78, 1.00],
+  [18.75, 0x2B2A55, 0xF0641E, 0xFF7A26, 0xFFD595, 0.67, 0.68, 0.76, 1.00],
+  [20.5, 0x0D0C18, 0x5E220C, 0xF2601A, 0xFFB467, 0.64, 0.76, 0.62, 0.88],
+  [22, 0x040920, 0x0E1B4E, 0x2F4BA0, 0x94ADF2, 0.60, 0.80, 0.62, 0.62],
+]
+const rgb = h => [h >> 16 & 255, h >> 8 & 255, h & 255].map(v => v / 255)
+const mix = (a, b, t) => a + (b - a) * t
+
+function lightAt(hour) {
+  hour = (hour % 24 + 24) % 24
+  const i = day.findLastIndex(d => d[0] <= hour), a = day[i], b = day[(i + 1) % day.length]
+  const end = b[0] <= a[0] ? b[0] + 24 : b[0]
+  let t = (hour - a[0]) / (end - a[0])
+  t = t * t * (3 - 2 * t)
+  const c = k => rgb(a[k]).map((v, n) => mix(v, rgb(b[k])[n], t))
+  return { top: c(1), bottom: c(2), glow: c(3), core: c(4), at: [5, 6, 7, 8].map(k => mix(a[k], b[k], t)) }
+}
+
+const $ = id => document.getElementById(id)
+const params = new URLSearchParams(location.search)
+const film = params.has('film')
+const canvas = $('c')
+const gl = canvas.getContext('webgl', { antialias: false, preserveDrawingBuffer: film })
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let U = null
+
+function setUp() {
+  const program = gl.createProgram()
+  for (const [type, src] of [[gl.VERTEX_SHADER, 'attribute vec2 p; void main() { gl_Position = vec4(p, 0, 1); }'],
+                             [gl.FRAGMENT_SHADER, $('shader').textContent]]) {
+    const s = gl.createShader(type)
+    gl.shaderSource(s, src.trim())
+    gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s))
+    gl.attachShader(program, s)
+  }
+  gl.bindAttribLocation(program, 0, 'p')
+  gl.linkProgram(program)
+  gl.useProgram(program)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+  U = new Proxy({}, { get: (o, k) => o[k] ??= gl.getUniformLocation(program, k) })
+}
+
+const mouse = { x: 0, y: 0, hole: 0, want: 0 }
+
+function draw(hour, glint = 0, seed = 0) {
+  const l = lightAt(hour)
+  if (!gl) {   // no WebGL: a plain gradient still tells the time
+    const css = c => `rgb(${c.map(v => v * 255)})`
+    $('lamp').style.cssText = `border-radius:32%;background:linear-gradient(${css(l.top)},${css(l.bottom)})`
+    return
+  }
+  const px = Math.min(devicePixelRatio || 1, 2)
+  const w = Math.round(innerWidth * px), h = Math.round(innerHeight * px)
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+  gl.viewport(0, 0, w, h)
+  const r = $('lamp').getBoundingClientRect()
+  gl.uniform2f(U.size, w, h)
+  gl.uniform2f(U.mid, (r.left + r.width / 2) * px, (r.top + r.height / 2) * px)
+  gl.uniform2f(U.mouse, mouse.x * px, mouse.y * px)
+  gl.uniform1f(U.hole, mouse.hole)
+  gl.uniform1f(U.side, r.width * px)
+  gl.uniform1f(U.px, px)
+  gl.uniform1f(U.t, glint)
+  gl.uniform1f(U.seed, seed)
+  gl.uniform1f(U.soft, calm.matches && glint > 0 ? Math.sin(Math.PI * glint) : 0)
+  for (const k of ['top', 'bottom', 'glow', 'core']) gl.uniform3fv(U[k], l[k])
+  gl.uniform4fv(U.at, l.at)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+}
+
+// The day, sped up: 5:30 in the morning to midnight, then a burst of glints.
+const dayLength = 15, glintLength = 1.35
+const dayHour = s => 5.5 + 18.5 * Math.min(1, Math.max(0, s / dayLength))
+
+if (film) {
+  document.documentElement.classList.add('film')
+  const h1 = document.querySelector('h1')
+  window.filmLength = 21
+  window.filmFrame = s => {
+    const glint = s < 18 ? (s - 15.8) / glintLength : (s - 18.3) / glintLength
+    h1.style.opacity = Math.min(1, Math.max(0, (s - 16.9) / 1.2))
+    draw(dayHour(s - .6), glint > 0 && glint < 1 ? glint : 0, s < 18 ? 12.4 : 31.7)
+  }
+  setUp()
+  filmFrame(0)
+} else {
+  const now = () => {
+    if (params.has('hour')) return +params.get('hour')
+    const d = new Date()
+    return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600
+  }
+  let queued = false, last = 0
+  let glintStart = 0, seed = 0      // glintStart 0 means no glint
+  let playStart = 0
+  const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(frame) } }
+  const glint = () => { glintStart = performance.now(); seed = Math.random() * 50; redraw() }
+
+  function frame(time) {
+    queued = false
+    const dt = Math.min(.1, (time - last) / 1000)
+    last = time
+    let hour = now(), g = 0
+    if (playStart) {
+      const s = (time - playStart) / 1000, home = s - dayLength - 2.2
+      if (s > dayLength + .3 && !glintStart && home < 0 && !played) { played = true; glint() }
+      if (home >= 2.5) stop()
+      else if (home > 0) { const e = home / 2.5; hour = 24 + now() * e * e * (3 - 2 * e) }   // on through the night to now
+      else hour = dayHour(s)
+    }
+    if (glintStart) {
+      const length = calm.matches ? 2.4 : glintLength
+      g = Math.max(0.0001, (time - glintStart) / 1000 / length)
+      if (g >= 1) { g = 0; glintStart = 0 }
+    }
+    mouse.hole += (mouse.want - mouse.hole) * (1 - Math.exp(-dt * 12))
+    if (Math.abs(mouse.want - mouse.hole) < .004) mouse.hole = mouse.want
+    draw(hour, g, seed)
+    if (playStart || glintStart || mouse.hole !== mouse.want) redraw()
+  }
+
+  let played = false
+  function stop() { playStart = 0; document.body.classList.remove('playing') }
+  $('play').onclick = () => {
+    playStart = performance.now(); played = false
+    mouse.want = 0
+    document.body.classList.add('playing')
+    $('play').blur()
+    redraw()
+  }
+  addEventListener('keydown', e => { if (e.key === 'Escape' && playStart) { stop(); redraw() } })
+  addEventListener('pointerdown', e => { if (playStart && performance.now() - playStart > 300) { stop(); redraw() } })
+
+  // The nudge: the glints play when the time is up, then every five minutes until it is turned off.
+  const again = 5 * 60e3
+  const store = { get: k => { try { return localStorage.getItem(k) } catch {} }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
+  let due = +store.get('due') || 0, ringing = store.get('ringing') === '1'
+  const save = () => { store.set('due', due); store.set('ringing', ringing ? '1' : '0'); store.set('pick', $('nudge').value) }
+  function say() {
+    const pick = $('nudge').selectedOptions[0].text
+    $('note').textContent = !due ? '' : ringing
+      ? 'Time to wind down. It will keep glinting every five minutes until you choose never.'
+      : `It will glint ${pick}. Keep this page open somewhere you can see it.`
+    document.title = ringing ? 'Time to wind down' : 'day-light'
+  }
+  if (due) $('nudge').value = store.get('pick') || '60'
+  $('nudge').onchange = e => {
+    const minutes = +e.target.value
+    due = minutes ? Date.now() + minutes * 60e3 : 0
+    ringing = false
+    save(); say()
+  }
+  function check() {
+    if (!due || Date.now() < due) return
+    if (!ringing) { ringing = true; save(); say() }
+    if (document.hidden || playStart) return   // wait until it can be seen
+    due = Date.now() + again
+    save()
+    glint()
+  }
+  say()
+  setInterval(check, 1000)
+
+  addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || playStart) return
+    const r = $('lamp').getBoundingClientRect()
+    mouse.x = e.clientX; mouse.y = e.clientY
+    const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2
+    const was = mouse.hole || mouse.want
+    mouse.want = Math.hypot(dx, dy) < r.width * 1.9 ? 1 : 0
+    if (was || mouse.want) redraw()
+  })
+  document.documentElement.addEventListener('pointerleave', () => { mouse.want = 0; redraw() })
+  addEventListener('resize', redraw)
+  addEventListener('scroll', redraw, { passive: true })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); redraw() } })
+  canvas.addEventListener('webglcontextlost', e => e.preventDefault())
+  canvas.addEventListener('webglcontextrestored', () => { setUp(); redraw() })
+  setInterval(redraw, 20e3)
+  if (gl) setUp()
+  redraw()
+  setTimeout(glint, 900)
+}
+</script>
+</body>
+</html>
