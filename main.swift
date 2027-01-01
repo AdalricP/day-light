@@ -4,7 +4,8 @@
 // Clicks go through it. Open the app to turn it on, open it again to turn it off.
 //   --hour 18.5   pretend it is that hour
 //   --glimmer      play the glints every 10 seconds
-//   --login on    start with the Mac (or off)
+// It starts with the Mac; turn that off in System Settings > Login Items, or with:
+//   --login off   do not start with the Mac (or on)
 //   --strip       one window with several hours side by side, for tuning the colours
 import AppKit
 import ServiceManagement
@@ -200,7 +201,20 @@ struct Corner: View {
 
     init(fakeHour: Double?) { self.fakeHour = fakeHour }
 
+    /// Starts with the Mac. Asked for only once, so turning it off in System Settings sticks.
+    func startWithMac() {
+        let asked = "askedToStartWithMac"
+        // macOS runs a fresh download from a temporary copy, which would be gone next time.
+        guard fakeHour == nil, !UserDefaults.standard.bool(forKey: asked),
+              !Bundle.main.bundlePath.contains("/AppTranslocation/") else { return }
+        do {
+            try SMAppService.mainApp.register()
+            UserDefaults.standard.set(true, forKey: asked)
+        } catch { NSLog("day-light: cannot start with the Mac: \(error)") }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        startWithMac()
         panel = NSPanel(contentRect: .init(x: 0, y: 0, width: side + 60, height: side + 60),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -271,6 +285,7 @@ if let i = args.firstIndex(of: "--hour"), i + 1 < args.count { fakeHour = Double
 if let i = args.firstIndex(of: "--login"), i + 1 < args.count {
     do { try args[i + 1] == "on" ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
     catch { print("could not change it: \(error.localizedDescription)"); exit(1) }
+    UserDefaults.standard.set(true, forKey: "askedToStartWithMac")
     print("start with the Mac: \(args[i + 1])")
     exit(0)
 }
