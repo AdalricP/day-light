@@ -2,7 +2,7 @@
 
 A small glass light for the corner of a Mac screen that shows how late it is, using only colour. There is no clock and no text. It is blue by day, orange in the evening and midnight blue at night, so you notice when you are still coding too late.
 
-![A day passing in the light: dawn, blue daytime, orange sunset, then midnight blue with white glints crossing the glass](docs/day.gif)
+![A day passing in the light: dawn, blue daytime, orange sunset, then midnight blue with white glints crossing the glass](docs/day.webp)
 
 [Watch the full video](launch/day-light.mp4) (21 seconds)
 
